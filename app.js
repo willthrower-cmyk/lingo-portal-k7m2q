@@ -23,13 +23,21 @@ const sample=(a,n)=>shuffle(a).slice(0,Math.min(n,a.length));
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 
 const CONTENT = window.CONTENT;
-const TYPES = [
+const ALL_TYPES = [
   {id:"pinyin", label:"Pinyin", emoji:"🔤"},
+  {id:"chars", label:"Characters", emoji:"汉字"},
   {id:"tone", label:"Tones", emoji:"🎵"},
   {id:"listen", label:"Listen", emoji:"👂"},
   {id:"meaning", label:"Meaning", emoji:"💡"},
   {id:"strokes", label:"Strokes", emoji:"✍️"},
+  {id:"blank", label:"Fill in", emoji:"📝"},
+  {id:"quiz", label:"Quiz", emoji:"❓"},
+  {id:"radical", label:"Radicals", emoji:"部首"},
 ];
+const TYPES = ALL_TYPES;
+const MIX_TYPES = ALL_TYPES.filter(t=>["pinyin","chars","tone","listen","meaning"].includes(t.id));
+const OLD_TYPES = ALL_TYPES.filter(t=>["pinyin","tone","listen","meaning","strokes"].includes(t.id));
+function isPrep(L){ return !!(L && L.homeworkPrep); }
 
 /* ---------- storage ---------- */
 function sk(kid){return `lingo-portal:v1:${kid}`;}
@@ -41,7 +49,13 @@ function loadProg(kid){
 function saveProg(kid, p){p.lastPlayed=new Date().toISOString(); wr(sk(kid), p);}
 function totalStars(p){return Object.values(p.stars).reduce((a,b)=>a+b,0);}
 function lessonStars(p, lessonId){
-  return TYPES.reduce((n,t)=>n+(p.stars[`${lessonId}:${t.id}`]?1:0),0);
+  return Object.keys(p.stars||{}).filter(k=>k.startsWith(lessonId+":") && p.stars[k]).length;
+}
+function starMax(L){
+  return typesFor(L).length || 5;
+}
+function starsLabel(p, L){
+  return `${lessonStars(p,L.id)} / ${starMax(L)}★`;
 }
 
 /* ---------- audio ---------- */
@@ -189,8 +203,49 @@ function zolaSVG(){
 function kidData(kid){return CONTENT.kids[kid];}
 function allLessons(kid){return kidData(kid).lessons;}
 function findLesson(kid, id){return allLessons(kid).find(L=>L.id===id);}
-function wordsOf(L, kind){return L.words.filter(w=>kind==="all"?true:w.kind===kind);}
-function poolFor(kid){return allLessons(kid).flatMap(L=>L.words.map(w=>({...w, lessonId:L.id, lessonTitle:L.title})));}
+function wordsOf(L, kind){return (L.words||[]).filter(w=>kind==="all"?true:w.kind===kind);}
+function learnItems(L){
+  if(!L) return [];
+  if(L.learnItems && L.learnItems.length) return L.learnItems;
+  return L.words||[];
+}
+function poolFor(kid){
+  return allLessons(kid).flatMap(L=>learnItems(L).map(w=>({...w, lessonId:L.id, lessonTitle:L.title})));
+}
+function typesFor(L, mode){
+  if(mode==="review"||mode==="refresh"||!L||L.id==="review"||L.id==="refresh") return OLD_TYPES;
+  if(!isPrep(L)) return OLD_TYPES;
+  const items=learnItems(L);
+  const HD=window.HANZI_DATA||{};
+  const out=[];
+  for(const t of ALL_TYPES){
+    if(t.id==="blank"){ if((L.blanks||[]).length) out.push(t); continue; }
+    if(t.id==="quiz"){ if((L.quiz||[]).length) out.push(t); continue; }
+    if(t.id==="radical"){ if((L.radicals||[]).length) out.push(t); continue; }
+    if(t.id==="strokes"){
+      const has=items.some(it=>{
+        if((it.role==="char"||hanziLen(it.hanzi)===1) && HD[it.hanzi]) return true;
+        return (it.chars||[]).some(ch=>HD[ch]);
+      });
+      if(has) out.push(t);
+      continue;
+    }
+    if(items.length) out.push(t);
+  }
+  return out;
+}
+function practiceTypes(){
+  return state.types || typesFor(state.lesson, state.mode);
+}
+function hanziLen(s){
+  return [...(s||"")].filter(ch=>ch>="\u3400"&&ch<="\u9fff").length;
+}
+function sylCount(py){return (py||"").trim().split(/\s+/).filter(Boolean).length;}
+function uniqKeep(a){
+  const s=new Set(); const o=[];
+  for(const x of a){ if(x!=null && x!=="" && !s.has(x)){ s.add(x); o.push(x);} }
+  return o;
+}
 
 /* ---------- router ---------- */
 const state={kid:null, lesson:null, kind:"key", type:"pinyin", queue:[], i:0, score:0, wrong:0, mode:"lesson"};
@@ -227,7 +282,7 @@ function renderHome(){
       el("div",{},
         el("h1",{},"桃子的汉字乐园"),
         el("p",{},"Peach's Chinese Word Portal"),
-        el("p",{},"Pick a child, choose a lesson, and practise pinyin, tones, listening, meaning and stroke order. Peach will cheer you on!")
+        el("p",{},"Pick a child, choose a lesson, and practise pinyin, tones, listening, meaning and stroke order. James’s Lessons 82 and 83 also practise every question on the homework sheet. Peach will cheer you on!")
       )
     ),
     el("div",{class:"kid-pick"},
@@ -260,7 +315,7 @@ function renderKid(){
     el("div",{class:"art",html:kid==="james"?jamesSVG():zolaSVG()}),
     el("div",{},
       el("h1",{},`Hi ${d.name}!`),
-      el("p",{},"Peach packed a lesson grid from your homework. Key words come first, then story words.")
+      el("p",{},"Peach packed a lesson grid from your homework. Lessons 82 and 83 are set up so finishing them gets you ready for the sheet.")
     ),
     el("div",{class:"art",html:peachSVG(), style:"width:90px;height:90px"})
   );
@@ -275,13 +330,15 @@ function renderKid(){
   const grid=el("div",{class:"grid"},
     ...d.lessons.map(L=>{
       const s=lessonStars(p,L.id);
-      const keyN=wordsOf(L,"key").length;
-      const pasN=wordsOf(L,"passage").length;
+      const max=starMax(L);
+      const st = isPrep(L)
+        ? `${"★".repeat(s)}${"☆".repeat(Math.max(0,max-s))}  ·  ${learnItems(L).length} to learn`
+        : `${"★".repeat(s)}${"☆".repeat(Math.max(0,max-s))}  ·  ${wordsOf(L,"key").length} key · ${wordsOf(L,"passage").length} story`;
       return el("button",{class:`lesson ${kid}`, type:"button", onclick:()=>{state.lesson=L; state.screen="lesson"; render();}},
         el("div",{class:"num"},`Lesson ${L.number} · ${L.unitName}`),
         el("h3",{},L.title),
         el("div",{class:"en"},L.titleEnglish),
-        el("div",{class:"st"},`${"★".repeat(s)}${"☆".repeat(5-s)}  ·  ${keyN} key · ${pasN} story`)
+        el("div",{class:"st"},st)
       );
     })
   );
@@ -293,7 +350,7 @@ function renderLesson(){
   const bar=el("div",{class:"topbar"},
     el("button",{class:"back",type:"button",onclick:()=>{state.screen="kid"; render();}},"← Lessons"),
     el("div",{class:"sp"}),
-    el("div",{class:"stars-pill"},`${lessonStars(p,L.id)} / 5★`)
+    el("div",{class:"stars-pill"},starsLabel(p,L))
   );
   const rubyWords=L.words;
   const passage=el("div",{class:"passage"}, rubyNode(L.passage, rubyWords));
@@ -305,8 +362,12 @@ function renderLesson(){
         el("div",{class:"num",style:"color:var(--pink);font-weight:800"},`Lesson ${L.number}`),
         el("h1",{},L.title),
         el("p",{},L.titleEnglish),
-        el("p",{}, `${wordsOf(L,"key").length} key words · ${wordsOf(L,"passage").length} story words`),
-        el("p",{},"First you’ll meet each character, then you’ll practise, then you’ll read.")
+        el("p",{}, isPrep(L)
+          ? `${learnItems(L).length} words and characters to learn · ${(L.blanks||[]).length} fill-in-the-blank · ${(L.quiz||[]).length} quiz`
+          : `${wordsOf(L,"key").length} key words · ${wordsOf(L,"passage").length} story words`),
+        el("p",{}, isPrep(L)
+          ? "First you’ll meet the words, then you’ll practise every kind of homework question, then you’ll read."
+          : "First you’ll meet each character, then you’ll practise, then you’ll read.")
       )
     ),
     el("h3",{},"The text in this lesson"),
@@ -315,9 +376,24 @@ function renderLesson(){
   if(L.extraPassage){
     parts.push(el("div",{class:"passage"}, rubyNode(L.extraPassage, rubyWords)));
   }
+  const hw=L.homework||{};
+  if((hw.tasks||[]).length){
+    parts.push(
+      el("div",{class:"hw-prep",id:"hw-prep"},
+        el("h3",{},"Homework prep"),
+        el("p",{class:"prompt"},"These practice games use the same words and sentences as the homework sheet."),
+        el("ul",{}, ...hw.tasks.map(task=>el("li",{},
+          el("span",{class:"sheet"},task.sheet),
+          " → ",
+          el("span",{class:"module"},task.module)
+        ))),
+        (hw.uncovered||[]).length && el("p",{class:"hw-uncovered"},"On paper (not in the portal): "+hw.uncovered.join(" · "))
+      )
+    );
+  }
   parts.push(el("div",{class:"actions"},
       el("button",{class:"btn primary",type:"button",onclick:()=>startLearn()},"Let's start"),
-      el("button",{class:"btn",type:"button",onclick:()=>startLesson("key")},"Practice only"),
+      el("button",{class:"btn",type:"button",onclick:()=>startLesson()},"Practice only"),
       el("button",{class:"btn sky",type:"button",onclick:()=>startRead()},"Read the story")
   ));
   app.append(...parts);
@@ -361,14 +437,14 @@ function phaseTrail(active){
   const hasRead=allSentences(L).length>0;
   return el("div",{class:"trail phase",id:"phase-trail"},
     hasLearn && el("button",{class:"step"+(active==="learn"?" on":""),type:"button",onclick:()=>startLearn()},"👀 Learn"),
-    el("button",{class:"step"+(active==="practice"?" on":""),type:"button",onclick:()=>startLesson(state.kind==="passage"?"passage":"key")},"✏️ Practice"),
+    el("button",{class:"step"+(active==="practice"?" on":""),type:"button",onclick:()=>startLesson()},"✏️ Practice"),
     hasRead && el("button",{class:"step"+(active==="read"?" on":""),type:"button",onclick:()=>startRead()},"📖 Read")
   );
 }
 
 function startLearn(){
   const L=state.lesson;
-  if(!charCards(L).length){ startLesson("key"); return; }
+  if(!charCards(L).length){ startLesson(); return; }
   state.mode="lesson";
   state.learnI=Math.min(state.learnI||0, charCards(L).length-1);
   if(state.learnI<0) state.learnI=0;
@@ -398,7 +474,7 @@ function renderLearn(){
   const bar=el("div",{class:"topbar"},
     el("button",{class:"back",type:"button",onclick:()=>{state.screen="lesson"; render();}},"← Lesson"),
     el("div",{class:"sp"}),
-    el("div",{class:"stars-pill"},`${lessonStars(loadProg(kid),L.id)} / 5★`)
+    el("div",{class:"stars-pill"},starsLabel(loadProg(kid),L))
   );
   const head=el("div",{class:"progress"}, `${L.title}  ·  Meet the characters  ·  ${Math.min(i+1,cards.length)} / ${cards.length}`);
   const card=el("div",{class:"play-card learn-card",id:"card"});
@@ -432,7 +508,7 @@ function renderLearn(){
     el("div",{class:"nav-row"},
       el("button",{class:"btn",type:"button",disabled:i===0,onclick:()=>{state.learnI=i-1; render();}},"Previous"),
       last
-        ? el("button",{class:"btn primary",type:"button",onclick:()=>startLesson("key")},"Next: practice")
+        ? el("button",{class:"btn primary",type:"button",onclick:()=>startLesson()},"Next: practice")
         : el("button",{class:"btn primary",type:"button",onclick:()=>{state.learnI=i+1; render();}},"Next")
     )
   );
@@ -476,7 +552,7 @@ function renderRead(){
   const bar=el("div",{class:"topbar"},
     el("button",{class:"back",type:"button",onclick:()=>{state.screen="lesson"; render();}},"← Lesson"),
     el("div",{class:"sp"}),
-    el("div",{class:"stars-pill"},`${lessonStars(loadProg(kid),L.id)} / 5★`)
+    el("div",{class:"stars-pill"},starsLabel(loadProg(kid),L))
   );
   const head=el("div",{class:"progress"}, `${L.title}  ·  Read  ·  ${Math.min(i+1,sents.length)} / ${sents.length}`);
   const card=el("div",{class:"play-card read-card",id:"card"});
@@ -558,29 +634,83 @@ function renderRead(){
 
 function startLesson(kind){
   const L=state.lesson;
-  state.kind=kind;
   state.mode="lesson";
+  if(isPrep(L)){
+    state.kind="learn";
+  }else{
+    state.kind=kind||"key";
+  }
+  state.types=typesFor(L,"lesson");
   state.typeIndex=0;
-  state.type=TYPES[0].id;
+  state.type=(state.types[0]||OLD_TYPES[0]).id;
   startType();
 }
 function startType(){
   const L=state.lesson;
-  const kind=state.kind;
-  let items=wordsOf(L, kind);
-  if(state.type==="strokes"){
-    // expand to unique characters, key first already
+  const types=practiceTypes();
+  if(!types.some(t=>t.id===state.type) && types.length){
+    state.type=types[0].id;
+    state.typeIndex=0;
+  }
+  let items;
+  if(!isPrep(L) && state.mode==="lesson"){
+    items=wordsOf(L, state.kind||"key");
+    if(state.type==="strokes"){
+      const seen=new Set();
+      const chars=[];
+      for(const w of items){
+        for(const ch of w.chars||[]){
+          if(seen.has(ch)) continue;
+          if(!(window.HANZI_DATA||{})[ch]) continue;
+          seen.add(ch);
+          chars.push({...w, hanzi:ch, pinyin: charPinyin(w,ch), english:w.english, chars:[ch], fromWord:w.hanzi});
+        }
+      }
+      items=chars;
+    }
+    state.queue=shuffle(items);
+    state.i=0; state.score=0; state.wrong=0;
+    state.screen="play";
+    render();
+    return;
+  }
+  if(state.type==="blank"){
+    items=(L.blanks||[]).slice();
+  }else if(state.type==="quiz"){
+    items=(L.quiz||[]).slice();
+  }else if(state.type==="radical"){
+    items=(L.radicals||[]).slice();
+  }else if(state.type==="strokes"){
     const seen=new Set();
     const chars=[];
-    for(const w of items){
-      for(const ch of w.chars){
-        if(seen.has(ch)) continue;
-        if(!(window.HANZI_DATA||{})[ch]) continue;
+    const HD=window.HANZI_DATA||{};
+    for(const w of learnItems(L)){
+      const chs=(w.role==="char" || hanziLen(w.hanzi)===1) ? [w.hanzi] : (w.chars||[]);
+      for(const ch of chs){
+        if(seen.has(ch) || !HD[ch]) continue;
         seen.add(ch);
-        chars.push({...w, hanzi:ch, pinyin: charPinyin(w,ch), english:w.english, chars:[ch], fromWord:w.hanzi});
+        const src = learnItems(L).find(it=>it.hanzi===ch) || w;
+        chars.push({
+          ...src,
+          hanzi:ch,
+          pinyin: src.hanzi===ch? src.pinyin : charPinyin(w,ch),
+          english: src.hanzi===ch? src.english : (src.english||w.english),
+          chars:[ch],
+          fromWord: w.hanzi!==ch? w.hanzi : (src.inWord||""),
+          id: src.id || (w.id+"-"+ch)
+        });
       }
     }
     items=chars;
+  }else{
+    items=learnItems(L).slice();
+    if(state.type==="chars"||state.type==="listen"){
+      items=items.filter(w=>fairOpts(w,"hanzi").length>=2);
+    }else if(state.type==="pinyin"){
+      items=items.filter(w=>fairOpts(w,"pinyin").length>=2);
+    }else if(state.type==="meaning"){
+      items=items.filter(w=>w.english && fairOpts(w,"english").length>=2);
+    }
   }
   state.queue=shuffle(items);
   state.i=0; state.score=0; state.wrong=0;
@@ -603,10 +733,11 @@ function startReview(){
     return;
   }
   state.mode="review";
-  state.lesson={id:"review", title:"Review", titleEnglish:"Words you missed", number:"★", unitName:"Mix", words:items, passage:"", extraPassage:""};
-  state.kind="all";
+  state.lesson={id:"review", title:"Review", titleEnglish:"Words you missed", number:"★", unitName:"Mix", words:items, learnItems:items, passage:"", extraPassage:""};
+  state.kind="learn";
+  state.types=typesFor(state.lesson,"review");
   state.typeIndex=0;
-  state.type=TYPES[0].id;
+  state.type=state.types[0].id;
   startType();
 }
 function startRefresh(){
@@ -615,10 +746,11 @@ function startRefresh(){
   const items=pool.slice(0, 24);
   if(!items.length) return;
   state.mode="refresh";
-  state.lesson={id:"refresh", title:"Refresh mix", titleEnglish:"A mix from every lesson", number:"🔄", unitName:"Mix", words:items, passage:"", extraPassage:""};
-  state.kind="all";
+  state.lesson={id:"refresh", title:"Refresh mix", titleEnglish:"A mix from every lesson", number:"🔄", unitName:"Mix", words:items, learnItems:items, passage:"", extraPassage:""};
+  state.kind="learn";
+  state.types=typesFor(state.lesson,"refresh");
   state.typeIndex=0;
-  state.type=TYPES[0].id;
+  state.type=state.types[0].id;
   startType();
 }
 
@@ -630,14 +762,26 @@ function awardStar(){
   p.done[key]=true;
   saveProg(state.kid,p);
 }
+function itemId(w){return (w&& (w.id || w.hanzi || w.answer || w.q)) || "";}
+function itemLabel(w){
+  if(!w) return "";
+  if(w.complete) return w.complete;
+  if(w.hanzi) return `${w.hanzi}  ${w.pinyin||""}  —  ${w.english||""}`;
+  if(w.answer) return w.answer;
+  return w.q||"";
+}
 function markMiss(w){
+  const id=itemId(w);
+  if(!id) return;
   const p=loadProg(state.kid);
-  p.missed[w.id]=(p.missed[w.id]||0)+1;
+  p.missed[id]=(p.missed[id]||0)+1;
   saveProg(state.kid,p);
 }
 function markHit(w){
+  const id=itemId(w);
+  if(!id) return;
   const p=loadProg(state.kid);
-  if(p.missed[w.id]) {p.missed[w.id]=Math.max(0,p.missed[w.id]-1); saveProg(state.kid,p);}
+  if(p.missed[id]) {p.missed[id]=Math.max(0,p.missed[id]-1); saveProg(state.kid,p);}
 }
 
 function renderPlay(){
@@ -645,18 +789,19 @@ function renderPlay(){
   const bar=el("div",{class:"topbar"},
     el("button",{class:"back",type:"button",onclick:()=>{state.screen=state.mode==="lesson"?"lesson":"kid"; render();}},"← Back"),
     el("div",{class:"sp"}),
-    el("div",{class:"stars-pill"}, state.mode==="lesson"?`${lessonStars(loadProg(kid),L.id)} / 5★`:`${totalStars(loadProg(kid))}★`)
+    el("div",{class:"stars-pill"}, state.mode==="lesson"?starsLabel(loadProg(kid),L):`${totalStars(loadProg(kid))}★`)
   );
-  const trail=el("div",{class:"trail"},
-    ...TYPES.map((t,i)=>el("button",{
+  const types=practiceTypes();
+  const trail=el("div",{class:"trail",id:"type-trail"},
+    ...types.map((t,i)=>el("button",{
       class:"step"+(t.id===state.type?" on":"")+(i<state.typeIndex?" done":""),
       type:"button",
       onclick:()=>{state.type=t.id; state.typeIndex=i; startType();}
     }, `${t.emoji} ${t.label}`))
   );
-  const kindLabel=state.kind==="key"?"Key words":state.kind==="passage"?"Story words":"Mixed words";
+  const typeLabel=(types[state.typeIndex]||types.find(t=>t.id===state.type)||{}).label||"";
   const head=el("div",{},
-    el("div",{class:"progress"}, `${L.title}  ·  ${kindLabel}  ·  ${TYPES[state.typeIndex].label}  ·  ${Math.min(state.i+1,state.queue.length)} / ${state.queue.length}`),
+    el("div",{class:"progress"}, `${L.title}  ·  ${isPrep(L)?"Homework practice":(state.kind==="key"?"Key words":state.kind==="passage"?"Story words":"Practice")}  ·  ${typeLabel}  ·  ${Math.min(state.i+1,state.queue.length)} / ${state.queue.length}`),
   );
   const card=el("div",{class:"play-card",id:"card"});
   app.append(bar, phaseTrail("practice"), trail, head, card);
@@ -675,32 +820,65 @@ function drawItem(card){
   card.innerHTML="";
   const w=state.queue[state.i];
   if(state.type==="pinyin") return drawPinyin(card,w);
+  if(state.type==="chars") return drawChars(card,w);
   if(state.type==="tone") return drawTone(card,w);
   if(state.type==="listen") return drawListen(card,w);
   if(state.type==="meaning") return drawMeaning(card,w);
   if(state.type==="strokes") return drawStrokes(card,w);
+  if(state.type==="blank") return drawBlank(card,w);
+  if(state.type==="quiz") return drawQuiz(card,w);
+  if(state.type==="radical") return drawQuiz(card,w);
 }
 
+function fairOpts(w, field, extraFilter){
+  const ans = field==="hanzi"?w.hanzi: field==="pinyin"?w.pinyin:w.english;
+  let opts = ((w.opts||{})[field]||[]).slice();
+  if(!opts.includes(ans)) opts=[ans, ...opts];
+  if(field==="hanzi"){
+    const n=hanziLen(ans);
+    opts=opts.filter(o=>hanziLen(o)===n);
+  }else if(field==="pinyin"){
+    const n=sylCount(ans);
+    opts=opts.filter(o=>sylCount(o)===n);
+  }
+  if(extraFilter) opts=opts.filter(o=>o===ans || extraFilter(o));
+  opts=uniqKeep(opts);
+  if(opts.length<3){
+    const pool=learnItems(state.lesson).concat(poolFor(state.kid));
+    for(const it of pool){
+      const v=field==="hanzi"?it.hanzi: field==="pinyin"?it.pinyin:it.english;
+      if(!v || v===ans || opts.includes(v)) continue;
+      if(field==="hanzi" && hanziLen(v)!==hanziLen(ans)) continue;
+      if(field==="pinyin" && sylCount(v)!==sylCount(ans)) continue;
+      if(extraFilter && !extraFilter(v)) continue;
+      opts.push(v);
+      if(opts.length>=4) break;
+    }
+  }
+  const rest=shuffle(opts.filter(o=>o!==ans)).slice(0,3);
+  return shuffle([ans, ...rest]);
+}
+function pinyinOf(hanzi){
+  const it=learnItems(state.lesson).find(x=>x.hanzi===hanzi) || poolFor(state.kid).find(x=>x.hanzi===hanzi);
+  return it?it.pinyin:"";
+}
 function distractorPinyin(w){
+  if(isPrep(state.lesson) || (w.opts && w.opts.pinyin && w.opts.pinyin.length)) return fairOpts(w,"pinyin");
   const pool=state.queue.concat(poolFor(state.kid));
   const others=pool.filter(x=>x.pinyin && x.pinyin!==w.pinyin).map(x=>x.pinyin);
   let opts=sample([...new Set(others)], 3);
-  while(opts.length<3){
-    // mutate tone as a last resort
-    const fake=w.pinyin.replace(/[āáǎà]/,"a").replace(/[ēéěè]/,"e");
-    opts.push(fake+"?");
-    opts=[...new Set(opts)];
-    if(opts.length>=3) break;
-    opts.push((w.pinyin||"ma")+" "+opts.length);
-  }
   return shuffle([w.pinyin, ...opts.slice(0,3)]);
 }
-function distractorHanzi(w){
+function distractorHanzi(w, forListen){
+  if(isPrep(state.lesson) || (w.opts && w.opts.hanzi && w.opts.hanzi.length)){
+    return forListen ? fairOpts(w,"hanzi", o=>pinyinOf(o)!==w.pinyin) : fairOpts(w,"hanzi");
+  }
   const pool=state.queue.concat(poolFor(state.kid));
   const others=[...new Set(pool.filter(x=>x.hanzi!==w.hanzi).map(x=>x.hanzi))];
   return shuffle([w.hanzi, ...sample(others,3)]);
 }
 function distractorEn(w){
+  if(isPrep(state.lesson) || (w.opts && w.opts.english && w.opts.english.length)) return fairOpts(w,"english");
   const pool=state.queue.concat(poolFor(state.kid));
   const others=[...new Set(pool.filter(x=>x.english!==w.english).map(x=>x.english))];
   return shuffle([w.english, ...sample(others,3)]);
@@ -713,12 +891,12 @@ function lockChoices(card, ok, picked, w){
   if(ok){
     sfx("good"); markHit(w);
     fb.className="feedback ok";
-    fb.textContent=`Yes! ${w.hanzi}  ${w.pinyin}  —  ${w.english}`;
+    fb.textContent=`Yes! ${itemLabel(w)}`;
     state.score++;
   }else{
     sfx("bad"); markMiss(w);
     fb.className="feedback bad";
-    fb.textContent=`Almost! It's ${w.pinyin}  —  ${w.english}`;
+    fb.textContent=`Almost! It's ${itemLabel(w)}`;
     state.wrong++;
   }
   setTimeout(()=>{state.i++; render();}, ok?700:1400);
@@ -739,6 +917,125 @@ function drawPinyin(card,w){
     el("p",{class:"prompt"},"Pick the right pinyin"),
     el("div",{class:"big-hanzi"},w.hanzi),
     el("button",{class:"speak",type:"button",onclick:()=>say(w.hanzi)},"🔊"),
+    box,
+    resultLine()
+  );
+}
+
+function drawChars(card,w){
+  const opts=distractorHanzi(w);
+  const box=el("div",{class:"choices"});
+  for(const o of opts){
+    box.append(el("button",{class:"choice hanzi",type:"button","data-v":o,onclick:ev=>{
+      const ok=o===w.hanzi;
+      ev.currentTarget.classList.add(ok?"correct":"wrong");
+      if(!ok) [...box.children].find(b=>b.getAttribute("data-v")===w.hanzi)?.classList.add("correct");
+      lockChoices(card,ok,ev.currentTarget,w);
+    }}, o));
+  }
+  card.append(
+    el("p",{class:"prompt"},"See the pinyin, pick the right characters"),
+    el("div",{class:"big-pinyin",id:"char-pinyin"},w.pinyin),
+    el("div",{class:"hint-en",id:"char-hint"},w.english||""),
+    el("button",{class:"speak",type:"button",onclick:()=>say(w.hanzi)},"🔊"),
+    box,
+    resultLine()
+  );
+}
+
+function blankPromptNode(b, showPy){
+  const wrap=el("div",{class:"blank-prompt",id:"blank-prompt"});
+  const prompt=b.prompt || (b.complete||"").replace(b.answer, "（ ）", 1);
+  const parts=prompt.split(/（\s*）/);
+  if(parts.length===1){
+    wrap.append(document.createTextNode(prompt));
+  }else{
+    wrap.append(document.createTextNode(parts[0]));
+    wrap.append(el("span",{class:"blank-slot"},"  "));
+    wrap.append(document.createTextNode(parts.slice(1).join("（ ）")));
+  }
+  if(showPy){
+    let py="";
+    if(b.tokens && b.tokens.length){
+      const chunks=[];
+      let left=b.answer;
+      for(const tok of b.tokens){
+        if(tok.kind==="punct"){ chunks.push(tok.hanzi); continue; }
+        if(left && (tok.hanzi===left || left.startsWith(tok.hanzi))){
+          chunks.push("____");
+          left=left.slice(tok.hanzi.length);
+        }else{
+          chunks.push(tok.pinyin||"");
+        }
+      }
+      py=chunks.join("  ");
+    }else{
+      py=b.pinyin||"";
+    }
+    wrap.append(el("div",{class:"py-line",id:"blank-py"},py));
+  }
+  return wrap;
+}
+
+function drawBlank(card,b){
+  const ans=b.answer;
+  let opts=uniqKeep(b.options||[]);
+  if(!opts.includes(ans)) opts=[ans,...opts];
+  const n=hanziLen(ans);
+  opts=opts.filter(o=>o===ans || hanziLen(o)===n);
+  if(opts.length<3){
+    for(const it of learnItems(state.lesson)){
+      if(it.hanzi!==ans && hanziLen(it.hanzi)===n && !opts.includes(it.hanzi)){
+        opts.push(it.hanzi);
+        if(opts.length>=4) break;
+      }
+    }
+  }
+  opts=shuffle(uniqKeep(opts).slice(0,4));
+  const box=el("div",{class:"choices"});
+  for(const o of opts){
+    box.append(el("button",{class:"choice hanzi",type:"button","data-v":o,onclick:ev=>{
+      const ok=o===ans;
+      ev.currentTarget.classList.add(ok?"correct":"wrong");
+      if(!ok) [...box.children].find(btn=>btn.getAttribute("data-v")===ans)?.classList.add("correct");
+      lockChoices(card,ok,ev.currentTarget,b);
+    }}, o));
+  }
+  const showPy=state.showBlankPy!==false;
+  const showEn=state.showBlankEn===true;
+  card.append(
+    el("p",{class:"prompt"},"Fill in the blank — this sentence is from the homework"),
+    el("div",{class:"toggle-row"},
+      el("button",{class:"btn toggle"+(showPy?" on":""),type:"button",onclick:()=>{state.showBlankPy=!(state.showBlankPy!==false); render();}},"Pinyin"),
+      el("button",{class:"btn toggle"+(showEn?" on":""),type:"button",onclick:()=>{state.showBlankEn=!state.showBlankEn; render();}},"English")
+    ),
+    el("div",{class:"play-row"},
+      el("button",{class:"btn primary",type:"button",onclick:()=>say(b.audio||b.complete)},"▶ Play"),
+      el("button",{class:"btn",type:"button",onclick:()=>say(b.audioSlow||b.complete)},"🐢 Slow")
+    ),
+    blankPromptNode(b, showPy),
+    showEn && b.english ? el("div",{class:"sent-en",id:"blank-en"},b.english) : null,
+    box,
+    resultLine()
+  );
+}
+
+function drawQuiz(card,q){
+  const ans=q.answer;
+  const opts=shuffle(uniqKeep(q.options||[]));
+  const box=el("div",{class:"choices"});
+  for(const o of opts){
+    box.append(el("button",{class:"choice",type:"button","data-v":o,onclick:ev=>{
+      const ok=o===ans;
+      ev.currentTarget.classList.add(ok?"correct":"wrong");
+      if(!ok) [...box.children].find(btn=>btn.getAttribute("data-v")===ans)?.classList.add("correct");
+      lockChoices(card,ok,ev.currentTarget,q);
+    }}, o));
+  }
+  card.append(
+    el("p",{class:"prompt"}, state.type==="radical"?"Pick the right radical or stroke":"Think, then pick the right answer"),
+    el("div",{class:"quiz-q",id:"quiz-q"},q.q),
+    q.qEn? el("div",{class:"hint-en",id:"quiz-en"},q.qEn): null,
     box,
     resultLine()
   );
@@ -795,7 +1092,7 @@ function drawTone(card,w){
 }
 
 function drawListen(card,w){
-  const opts=distractorHanzi(w);
+  const opts=distractorHanzi(w, true);
   const box=el("div",{class:"choices"});
   for(const o of opts){
     box.append(el("button",{class:"choice hanzi",type:"button","data-v":o,onclick:ev=>{
@@ -917,24 +1214,27 @@ function showTypeDone(card){
   const L=state.lesson;
   const ok=state.score, n=state.queue.length;
   awardStar();
-  const more=state.typeIndex<TYPES.length-1;
+  const types=practiceTypes();
+  const more=state.typeIndex<types.length-1;
+  const cur=types[state.typeIndex]||{};
+  const nxt=types[state.typeIndex+1]||{};
   card.append(
     el("div",{class:"round-done"},
       el("div",{class:"peach-sm",html:peachSVG()}),
       el("h2",{}, more? "Woof! Nice work!" : "Lesson set complete!"),
-      el("p",{},`You got ${ok} of ${n} in ${TYPES[state.typeIndex].label}.`),
+      el("p",{},`You got ${ok} of ${n} in ${cur.label||"this game"}.`),
       el("div",{class:"actions",style:"justify-content:center"},
-        more? el("button",{class:"btn primary",type:"button",onclick:()=>{state.typeIndex++; state.type=TYPES[state.typeIndex].id; startType();}},
-          `Next: ${TYPES[state.typeIndex+1].emoji} ${TYPES[state.typeIndex+1].label}`)
+        more? el("button",{class:"btn primary",type:"button",onclick:()=>{state.typeIndex++; state.type=types[state.typeIndex].id; startType();}},
+          `Next: ${nxt.emoji} ${nxt.label}`)
           : el("button",{class:"btn primary",type:"button",onclick:()=>{
-              if(state.mode==="lesson" && state.kind==="key" && wordsOf(state.lesson,"passage").length){
+              if(state.mode==="lesson" && !isPrep(L) && state.kind==="key" && wordsOf(L,"passage").length){
                 startLesson("passage");
               }else if(state.mode==="lesson" && allSentences(state.lesson).length){
                 startRead();
               }else{
                 state.screen=state.mode==="lesson"?"lesson":"kid"; render();
               }
-            }}, (state.mode==="lesson" && state.kind==="key" && wordsOf(L,"passage").length)? "Next: Story words"
+            }}, (state.mode==="lesson" && !isPrep(L) && state.kind==="key" && wordsOf(L,"passage").length)? "Next: Story words"
               : (state.mode==="lesson" && allSentences(L).length? "Next: Read the story":"Back")),
         el("button",{class:"btn",type:"button",onclick:()=>{startType();}},"Try this again")
       )

@@ -137,3 +137,20 @@ h1,h2,h3{margin:.2em 0 .4em;font-weight:800;}
 .th-word{width:100%;background:#fff;padding:8px 10px;font-size:15px;font-weight:700;text-align:left}
 .learn-card .big-hanzi{font-size:108px}
 @media(max-width:500px){.learn-card .big-hanzi{font-size:80px}}
+
+/* Homework prep + new practice modules */
+.hw-prep{background:var(--card);border-radius:20px;padding:14px 18px;box-shadow:var(--shadow);margin:12px 0 4px;text-align:left}
+.hw-prep h3{margin:0 0 6px}
+.hw-prep ul{margin:6px 0 10px;padding-left:1.2em}
+.hw-prep li{margin:6px 0;line-height:1.4;color:var(--ink)}
+.hw-prep .sheet{font-weight:700}
+.hw-prep .module{color:var(--leaf);font-weight:700}
+.hw-uncovered{color:var(--muted);font-size:14px;line-height:1.45;margin:0}
+.big-pinyin{font-size:42px;font-weight:800;margin:12px 0 4px;letter-spacing:.03em}
+@media(max-width:500px){.big-pinyin{font-size:32px}}
+.hint-en{color:var(--muted);font-size:16px;font-weight:600;margin:0 0 8px}
+.blank-prompt{font-size:30px;font-weight:800;line-height:1.55;margin:12px 8px}
+@media(max-width:500px){.blank-prompt{font-size:24px}}
+.blank-slot{display:inline-block;min-width:1.8em;border-bottom:4px solid var(--pink);color:var(--pink);text-align:center;padding:0 6px;margin:0 2px;min-height:1em}
+.quiz-q{font-size:26px;font-weight:800;margin:10px 8px 12px;line-height:1.4}
+.trail .step{font-size:12px;padding:8px 4px}
