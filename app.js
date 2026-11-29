@@ -282,7 +282,7 @@ function renderHome(){
       el("div",{},
         el("h1",{},"桃子的汉字乐园"),
         el("p",{},"Peach's Chinese Word Portal"),
-        el("p",{},"Pick a child, choose a lesson, and practise pinyin, tones, listening, meaning and stroke order. James’s Lessons 82 and 83 also practise every question on the homework sheet. Peach will cheer you on!")
+        el("p",{},"Pick a child, choose a lesson, and practise pinyin, tones, listening, meaning and stroke order. James’s Lessons 82 and 83 and Zola’s Lesson 38 also practise every question on the homework sheet. Peach will cheer you on!")
       )
     ),
     el("div",{class:"kid-pick"},
@@ -315,7 +315,7 @@ function renderKid(){
     el("div",{class:"art",html:kid==="james"?jamesSVG():zolaSVG()}),
     el("div",{},
       el("h1",{},`Hi ${d.name}!`),
-      el("p",{},"Peach packed a lesson grid from your homework. Lessons 82 and 83 are set up so finishing them gets you ready for the sheet.")
+      el("p",{},"Peach packed a lesson grid from your homework. James’s 82 and 83 and Zola’s 38 are set up so finishing them gets you ready for the sheet.")
     ),
     el("div",{class:"art",html:peachSVG(), style:"width:90px;height:90px"})
   );
