@@ -59,7 +59,8 @@ function unlockAudio(){
 }
 function audioUrl(hanzi){
   const map=window.AUDIO_MAP||{};
-  const id=map[hanzi];
+  let id=map[hanzi];
+  if(!id && typeof hanzi==="string" && /^[0-9a-f]{16}$/.test(hanzi)) id=hanzi;
   if(!id) return null;
   if(window.AUDIO && window.AUDIO[id]){
     const b=atob(window.AUDIO[id]);
@@ -84,7 +85,7 @@ function say(hanzi){
       player.currentTime=0;
       const pr=player.play();
       if(pr&&pr.then) pr.catch(()=>finish("blocked"));
-      setTimeout(()=>finish("timeout"), 5000);
+      setTimeout(()=>finish("timeout"), 20000);
     }catch(e){finish("exc");}
   });
 }
@@ -212,6 +213,8 @@ function render(){
   app.innerHTML="";
   if(!state.kid) return renderHome();
   if(state.screen==="play") return renderPlay();
+  if(state.screen==="learn") return renderLearn();
+  if(state.screen==="read") return renderRead();
   if(state.screen==="done") return renderDone();
   if(state.screen==="lesson") return renderLesson();
   return renderKid();
@@ -302,18 +305,20 @@ function renderLesson(){
         el("div",{class:"num",style:"color:var(--pink);font-weight:800"},`Lesson ${L.number}`),
         el("h1",{},L.title),
         el("p",{},L.titleEnglish),
-        el("p",{}, `${wordsOf(L,"key").length} key words · ${wordsOf(L,"passage").length} story words`)
+        el("p",{}, `${wordsOf(L,"key").length} key words · ${wordsOf(L,"passage").length} story words`),
+        el("p",{},"First you’ll meet each character, then you’ll practise, then you’ll read.")
       )
     ),
-    el("h3",{},"Read the text"),
+    el("h3",{},"The text in this lesson"),
     passage
   ];
   if(L.extraPassage){
     parts.push(el("div",{class:"passage"}, rubyNode(L.extraPassage, rubyWords)));
   }
   parts.push(el("div",{class:"actions"},
-      el("button",{class:"btn primary",type:"button",onclick:()=>startLesson("key")},"Start key words"),
-      el("button",{class:"btn sky",type:"button",onclick:()=>startLesson("passage")},"Story words")
+      el("button",{class:"btn primary",type:"button",onclick:()=>startLearn()},"Let's start"),
+      el("button",{class:"btn",type:"button",onclick:()=>startLesson("key")},"Practice only"),
+      el("button",{class:"btn sky",type:"button",onclick:()=>startRead()},"Read the story")
   ));
   app.append(...parts);
 }
@@ -335,6 +340,220 @@ function rubyNode(text, words){
     }
   }
   return frag;
+}
+
+function charCards(L){return (L&&L.charCards)||[];}
+function allSentences(L){
+  const out=[];
+  for(const R of (L&&L.readings)||[]){
+    for(const s of R.sentences||[]){
+      out.push({...s, passageLabel:R.label, passageLabelEn:R.labelEn, note:R.note||"", form:R.form, source:R.source});
+    }
+  }
+  return out;
+}
+
+function phaseTrail(active){
+  if(state.mode && state.mode!=="lesson") return el("div");
+  const L=state.lesson;
+  if(!L || L.id==="review" || L.id==="refresh") return el("div");
+  const hasLearn=charCards(L).length>0;
+  const hasRead=allSentences(L).length>0;
+  return el("div",{class:"trail phase",id:"phase-trail"},
+    hasLearn && el("button",{class:"step"+(active==="learn"?" on":""),type:"button",onclick:()=>startLearn()},"👀 Learn"),
+    el("button",{class:"step"+(active==="practice"?" on":""),type:"button",onclick:()=>startLesson(state.kind==="passage"?"passage":"key")},"✏️ Practice"),
+    hasRead && el("button",{class:"step"+(active==="read"?" on":""),type:"button",onclick:()=>startRead()},"📖 Read")
+  );
+}
+
+function startLearn(){
+  const L=state.lesson;
+  if(!charCards(L).length){ startLesson("key"); return; }
+  state.mode="lesson";
+  state.learnI=Math.min(state.learnI||0, charCards(L).length-1);
+  if(state.learnI<0) state.learnI=0;
+  state.screen="learn";
+  render();
+}
+function startRead(){
+  const L=state.lesson;
+  const sents=allSentences(L);
+  if(!sents.length){ state.screen="lesson"; render(); return; }
+  state.mode="lesson";
+  state.readI=Math.min(state.readI||0, sents.length-1);
+  if(state.readI<0) state.readI=0;
+  state.showPy=true;
+  state.showEn=true;
+  state.readMyself=false;
+  state.tapped=null;
+  state.screen="read";
+  render();
+}
+
+function renderLearn(){
+  const L=state.lesson, kid=state.kid;
+  const cards=charCards(L);
+  const i=state.learnI||0;
+  const c=cards[i];
+  const bar=el("div",{class:"topbar"},
+    el("button",{class:"back",type:"button",onclick:()=>{state.screen="lesson"; render();}},"← Lesson"),
+    el("div",{class:"sp"}),
+    el("div",{class:"stars-pill"},`${lessonStars(loadProg(kid),L.id)} / 5★`)
+  );
+  const head=el("div",{class:"progress"}, `${L.title}  ·  Meet the characters  ·  ${Math.min(i+1,cards.length)} / ${cards.length}`);
+  const card=el("div",{class:"play-card learn-card",id:"card"});
+  app.append(bar, phaseTrail("learn"), head, card);
+  if(!c){
+    card.append(el("p",{},"No characters to learn here yet."));
+    return;
+  }
+  const last=i>=cards.length-1;
+  card.append(
+    el("p",{class:"prompt"},"Have a calm look and a listen — no quiz yet"),
+    el("div",{class:"big-hanzi",id:"learn-hanzi"},c.hanzi),
+    el("div",{class:"py-line",id:"learn-pinyin"},c.pinyin),
+    el("button",{class:"speak",type:"button","aria-label":"Play the character",onclick:()=>say(c.hanzi)},"🔊"),
+    el("div",{class:"meaning",id:"learn-meaning"},c.english)
+  );
+  if(c.inWord){
+    card.append(
+      el("div",{class:"in-word"},
+        el("div",{class:"iw-label"},"It appears in"),
+        el("button",{class:"iw-word",type:"button",onclick:()=>say(c.inWord)},
+          el("span",{class:"iw-hz"},c.inWord),
+          el("span",{class:"iw-py"},c.inWordPinyin),
+          el("span",{class:"iw-en"},c.inWordEnglish),
+          el("span",{class:"iw-play"},"🔊")
+        )
+      )
+    );
+  }
+  card.append(
+    el("div",{class:"nav-row"},
+      el("button",{class:"btn",type:"button",disabled:i===0,onclick:()=>{state.learnI=i-1; render();}},"Previous"),
+      last
+        ? el("button",{class:"btn primary",type:"button",onclick:()=>startLesson("key")},"Next: practice")
+        : el("button",{class:"btn primary",type:"button",onclick:()=>{state.learnI=i+1; render();}},"Next")
+    )
+  );
+  say(c.hanzi);
+}
+
+function sentenceNode(s, showPy, onTap, tapped){
+  const wrap=el("div",{class:"sent"+(showPy?"":" no-py"),id:"sentence"});
+  for(const tok of s.tokens||[]){
+    if(tok.kind==="punct"){
+      wrap.append(el("span",{class:"punct"},tok.hanzi));
+      continue;
+    }
+    const word=el("span",{class:"sw"});
+    const chars=(tok.chars&&tok.chars.length)?tok.chars:[{hanzi:tok.hanzi,pinyin:tok.pinyin,english:tok.english}];
+    for(const ch of chars){
+      const key=(tok.hanzi||"")+"|"+(ch.hanzi||"");
+      const on=tapped && tapped.key===key;
+      const ruby=el("ruby",{},
+        el("span",{class:"hz"},ch.hanzi),
+        el("rt",{}, showPy?(ch.pinyin||""):"")
+      );
+      word.append(el("button",{
+        class:"sch-btn"+(on?" on":""),
+        type:"button",
+        onclick:()=>onTap(ch,tok,key)
+      }, ruby));
+    }
+    wrap.append(word);
+  }
+  return wrap;
+}
+
+function renderRead(){
+  const L=state.lesson, kid=state.kid;
+  const sents=allSentences(L);
+  const i=state.readI||0;
+  const s=sents[i];
+  const showPy=state.readMyself?false:state.showPy!==false;
+  const showEn=state.readMyself?false:state.showEn!==false;
+  const bar=el("div",{class:"topbar"},
+    el("button",{class:"back",type:"button",onclick:()=>{state.screen="lesson"; render();}},"← Lesson"),
+    el("div",{class:"sp"}),
+    el("div",{class:"stars-pill"},`${lessonStars(loadProg(kid),L.id)} / 5★`)
+  );
+  const head=el("div",{class:"progress"}, `${L.title}  ·  Read  ·  ${Math.min(i+1,sents.length)} / ${sents.length}`);
+  const card=el("div",{class:"play-card read-card",id:"card"});
+  app.append(bar, phaseTrail("read"), head, card);
+  if(!s){
+    card.append(el("p",{},"No reading in this lesson yet."));
+    return;
+  }
+  if(s.note){
+    card.append(el("div",{class:"missing read-note",id:"read-note"},s.note));
+  }
+  card.append(
+    el("div",{class:"read-label"},
+      el("span",{class:"badge"+(s.source==="reading"?"":" story")},s.passageLabel),
+      el("span",{},s.passageLabelEn)
+    ),
+    el("div",{class:"toggle-row"},
+      el("button",{class:"btn toggle"+(state.showPy!==false && !state.readMyself?" on":""),type:"button",onclick:()=>{state.showPy=!(state.showPy!==false); state.readMyself=false; render();}},"Pinyin"),
+      el("button",{class:"btn toggle"+(state.showEn!==false && !state.readMyself?" on":""),type:"button",onclick:()=>{state.showEn=!(state.showEn!==false); state.readMyself=false; render();}},"English"),
+      el("button",{class:"btn toggle"+(state.readMyself?" on":""),type:"button",onclick:()=>{
+        if(state.readMyself){
+          state.readMyself=false;
+          state.showPy=true;
+          render();
+          say(s.audio);
+        }else{
+          state.readMyself=true;
+          state.tapped=null;
+          render();
+        }
+      }}, state.readMyself?"Check":"I will read it")
+    ),
+    el("div",{class:"play-row"},
+      el("button",{class:"btn primary",type:"button",onclick:()=>say(s.audio)},"▶ Play"),
+      el("button",{class:"btn",type:"button",onclick:()=>say(s.audioSlow)},"🐢 Slow")
+    )
+  );
+  const onTap=(ch,tok,key)=>{
+    state.tapped={key, ch, tok};
+    // update highlight + hint without losing audio
+    render();
+    say(ch.hanzi);
+  };
+  card.append(sentenceNode(s, showPy, onTap, state.tapped));
+  if(showEn){
+    card.append(el("div",{class:"sent-en",id:"sent-en"},s.english));
+  }
+  if(state.readMyself){
+    card.append(el("p",{class:"prompt"},"Read it out loud, then tap Check to see the pinyin."));
+  }
+  if(state.tapped){
+    const {ch,tok}=state.tapped;
+    const box=el("div",{class:"tap-hint",id:"tap-hint"},
+      el("div",{class:"th-char"},ch.hanzi),
+      el("div",{},
+        el("div",{class:"th-py"},ch.pinyin),
+        el("div",{class:"th-en"},ch.english||"")
+      )
+    );
+    if(tok && tok.hanzi && tok.hanzi!==ch.hanzi){
+      box.append(
+        el("button",{class:"th-word",type:"button",onclick:()=>say(tok.hanzi)},
+          `In ${tok.hanzi}  ${tok.pinyin}  —  ${tok.english}  🔊`
+        )
+      );
+    }
+    card.append(box);
+  }
+  const last=i>=sents.length-1;
+  card.append(
+    el("div",{class:"nav-row"},
+      el("button",{class:"btn",type:"button",disabled:i===0,onclick:()=>{state.readI=i-1; state.tapped=null; state.readMyself=false; render();}},"Previous"),
+      last
+        ? el("button",{class:"btn primary",type:"button",onclick:()=>{state.screen="lesson"; render();}},"All done")
+        : el("button",{class:"btn primary",type:"button",onclick:()=>{state.readI=i+1; state.tapped=null; state.readMyself=false; render();}},"Next")
+    )
+  );
 }
 
 function startLesson(kind){
@@ -440,7 +659,7 @@ function renderPlay(){
     el("div",{class:"progress"}, `${L.title}  ·  ${kindLabel}  ·  ${TYPES[state.typeIndex].label}  ·  ${Math.min(state.i+1,state.queue.length)} / ${state.queue.length}`),
   );
   const card=el("div",{class:"play-card",id:"card"});
-  app.append(bar, trail, head, card);
+  app.append(bar, phaseTrail("practice"), trail, head, card);
   if(!state.queue.length){
     card.append(el("p",{},"Nothing to practise here yet."));
     return;
@@ -710,10 +929,13 @@ function showTypeDone(card){
           : el("button",{class:"btn primary",type:"button",onclick:()=>{
               if(state.mode==="lesson" && state.kind==="key" && wordsOf(state.lesson,"passage").length){
                 startLesson("passage");
+              }else if(state.mode==="lesson" && allSentences(state.lesson).length){
+                startRead();
               }else{
                 state.screen=state.mode==="lesson"?"lesson":"kid"; render();
               }
-            }}, state.mode==="lesson" && state.kind==="key" && wordsOf(L,"passage").length? "Next: Story words":"Back"),
+            }}, (state.mode==="lesson" && state.kind==="key" && wordsOf(L,"passage").length)? "Next: Story words"
+              : (state.mode==="lesson" && allSentences(L).length? "Next: Read the story":"Back")),
         el("button",{class:"btn",type:"button",onclick:()=>{startType();}},"Try this again")
       )
     )
@@ -721,7 +943,7 @@ function showTypeDone(card){
 }
 
 /* boot */
-window.Portal={state, render, say, unlockAudio};
+window.Portal={state, render, say, unlockAudio, startLearn, startRead, startLesson};
 showUnlockIfNeeded();
 render();
 })();
