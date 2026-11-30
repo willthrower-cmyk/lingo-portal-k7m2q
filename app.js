@@ -508,9 +508,9 @@ function renderLearn(){
     el("div",{class:"toggle-row"}, englishToggle()),
     el("div",{class:"big-hanzi",id:"learn-hanzi"},c.hanzi),
     el("div",{class:"py-line",id:"learn-pinyin"},c.pinyin),
-    el("button",{class:"speak",type:"button","aria-label":"Play the character",onclick:()=>say(c.hanzi)},"🔊"),
-    showEn? el("div",{class:"meaning",id:"learn-meaning"},c.english): null
+    el("button",{class:"speak",type:"button","aria-label":"Play the character",onclick:()=>say(c.hanzi)},"🔊")
   );
+  if(showEn) card.append(el("div",{class:"meaning",id:"learn-meaning"},c.english));
   if(c.inWord){
     card.append(
       el("div",{class:"in-word"},
@@ -957,8 +957,10 @@ function drawChars(card,w){
   card.append(
     el("p",{class:"prompt"},"See the pinyin, pick the right characters"),
     el("div",{class:"toggle-row"}, englishToggle()),
-    el("div",{class:"big-pinyin",id:"char-pinyin"},w.pinyin),
-    showEn && w.english? el("div",{class:"hint-en",id:"char-hint"},w.english): null,
+    el("div",{class:"big-pinyin",id:"char-pinyin"},w.pinyin)
+  );
+  if(showEn && w.english) card.append(el("div",{class:"hint-en",id:"char-hint"},w.english));
+  card.append(
     el("button",{class:"speak",type:"button",onclick:()=>say(w.hanzi)},"🔊"),
     box,
     resultLine()
@@ -1035,11 +1037,10 @@ function drawBlank(card,b){
       el("button",{class:"btn primary",type:"button",onclick:()=>say(b.audio||b.complete)},"▶ Play"),
       el("button",{class:"btn",type:"button",onclick:()=>say(b.audioSlow||b.complete)},"🐢 Slow")
     ),
-    blankPromptNode(b, showPy),
-    showEn && b.english ? el("div",{class:"sent-en",id:"blank-en"},b.english) : null,
-    box,
-    resultLine()
+    blankPromptNode(b, showPy)
   );
+  if(showEn && b.english) card.append(el("div",{class:"sent-en",id:"blank-en"},b.english));
+  card.append(box, resultLine());
 }
 
 function drawQuiz(card,q){
@@ -1059,11 +1060,10 @@ function drawQuiz(card,q){
   card.append(
     el("p",{class:"prompt"}, state.type==="radical"?"Pick the right radical or stroke":"Think, then pick the right answer"),
     el("div",{class:"toggle-row"}, englishToggle()),
-    el("div",{class:"quiz-q",id:"quiz-q"},q.q),
-    (showEn || keepEn) && q.qEn? el("div",{class:"hint-en",id:"quiz-en"},q.qEn): null,
-    box,
-    resultLine()
+    el("div",{class:"quiz-q",id:"quiz-q"},q.q)
   );
+  if((showEn || keepEn) && q.qEn) card.append(el("div",{class:"hint-en",id:"quiz-en"},q.qEn));
+  card.append(box, resultLine());
 }
 
 function drawTone(card,w){
