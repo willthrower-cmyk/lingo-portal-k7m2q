@@ -43,6 +43,24 @@ function isPrep(L){ return !!(L && L.homeworkPrep); }
 function sk(kid){return `lingo-portal:v1:${kid}`;}
 function rd(k,d){try{return JSON.parse(localStorage.getItem(k))||d;}catch(e){return d;}}
 function wr(k,v){localStorage.setItem(k, JSON.stringify(v));}
+const PREFS_KEY="lingo-portal:v1:prefs";
+function loadPrefs(){ return rd(PREFS_KEY, {showEnglish:true}); }
+function savePrefs(p){ wr(PREFS_KEY, p); }
+function showEnglish(){ return loadPrefs().showEnglish!==false; }
+function setShowEnglish(on){ const p=loadPrefs(); p.showEnglish=!!on; savePrefs(p); }
+function looksMostlyEnglish(s){
+  const t=String(s||"");
+  if(/[\u3400-\u9fff]/.test(t)) return false;
+  return /[A-Za-z]{3,}/.test(t);
+}
+function choicesAreEnglish(q){
+  const opts=[...(q.options||[]), q.answer].filter(Boolean);
+  return opts.length>0 && opts.every(looksMostlyEnglish);
+}
+function englishToggle(){
+  const on=showEnglish();
+  return el("button",{class:"btn toggle"+(on?" on":""),type:"button","aria-pressed":on?"true":"false",onclick:()=>{setShowEnglish(!on); render();}},"English");
+}
 function loadProg(kid){
   return rd(sk(kid), {stars:{}, missed:{}, done:{}, settings:{sound:true}, lastPlayed:null});
 }
@@ -459,7 +477,7 @@ function startRead(){
   state.readI=Math.min(state.readI||0, sents.length-1);
   if(state.readI<0) state.readI=0;
   state.showPy=true;
-  state.showEn=true;
+  state.showEn=showEnglish();
   state.readMyself=false;
   state.tapped=null;
   state.screen="read";
@@ -484,12 +502,14 @@ function renderLearn(){
     return;
   }
   const last=i>=cards.length-1;
+  const showEn=showEnglish();
   card.append(
     el("p",{class:"prompt"},"Have a calm look and a listen — no quiz yet"),
+    el("div",{class:"toggle-row"}, englishToggle()),
     el("div",{class:"big-hanzi",id:"learn-hanzi"},c.hanzi),
     el("div",{class:"py-line",id:"learn-pinyin"},c.pinyin),
     el("button",{class:"speak",type:"button","aria-label":"Play the character",onclick:()=>say(c.hanzi)},"🔊"),
-    el("div",{class:"meaning",id:"learn-meaning"},c.english)
+    showEn? el("div",{class:"meaning",id:"learn-meaning"},c.english): null
   );
   if(c.inWord){
     card.append(
@@ -498,7 +518,7 @@ function renderLearn(){
         el("button",{class:"iw-word",type:"button",onclick:()=>say(c.inWord)},
           el("span",{class:"iw-hz"},c.inWord),
           el("span",{class:"iw-py"},c.inWordPinyin),
-          el("span",{class:"iw-en"},c.inWordEnglish),
+          showEn? el("span",{class:"iw-en"},c.inWordEnglish): null,
           el("span",{class:"iw-play"},"🔊")
         )
       )
@@ -571,7 +591,7 @@ function renderRead(){
     ),
     el("div",{class:"toggle-row"},
       el("button",{class:"btn toggle"+(state.showPy!==false && !state.readMyself?" on":""),type:"button",onclick:()=>{state.showPy=!(state.showPy!==false); state.readMyself=false; render();}},"Pinyin"),
-      el("button",{class:"btn toggle"+(state.showEn!==false && !state.readMyself?" on":""),type:"button",onclick:()=>{state.showEn=!(state.showEn!==false); state.readMyself=false; render();}},"English"),
+      el("button",{class:"btn toggle"+(state.showEn!==false && !state.readMyself?" on":""),type:"button",onclick:()=>{const next=!(state.showEn!==false); state.showEn=next; setShowEnglish(next); state.readMyself=false; render();}},"English"),
       el("button",{class:"btn toggle"+(state.readMyself?" on":""),type:"button",onclick:()=>{
         if(state.readMyself){
           state.readMyself=false;
@@ -933,10 +953,12 @@ function drawChars(card,w){
       lockChoices(card,ok,ev.currentTarget,w);
     }}, o));
   }
+  const showEn=showEnglish();
   card.append(
     el("p",{class:"prompt"},"See the pinyin, pick the right characters"),
+    el("div",{class:"toggle-row"}, englishToggle()),
     el("div",{class:"big-pinyin",id:"char-pinyin"},w.pinyin),
-    el("div",{class:"hint-en",id:"char-hint"},w.english||""),
+    showEn && w.english? el("div",{class:"hint-en",id:"char-hint"},w.english): null,
     el("button",{class:"speak",type:"button",onclick:()=>say(w.hanzi)},"🔊"),
     box,
     resultLine()
@@ -1002,12 +1024,12 @@ function drawBlank(card,b){
     }}, o));
   }
   const showPy=state.showBlankPy!==false;
-  const showEn=state.showBlankEn===true;
+  const showEn=showEnglish();
   card.append(
     el("p",{class:"prompt"},"Fill in the blank — this sentence is from the homework"),
     el("div",{class:"toggle-row"},
       el("button",{class:"btn toggle"+(showPy?" on":""),type:"button",onclick:()=>{state.showBlankPy=!(state.showBlankPy!==false); render();}},"Pinyin"),
-      el("button",{class:"btn toggle"+(showEn?" on":""),type:"button",onclick:()=>{state.showBlankEn=!state.showBlankEn; render();}},"English")
+      englishToggle()
     ),
     el("div",{class:"play-row"},
       el("button",{class:"btn primary",type:"button",onclick:()=>say(b.audio||b.complete)},"▶ Play"),
@@ -1032,10 +1054,13 @@ function drawQuiz(card,q){
       lockChoices(card,ok,ev.currentTarget,q);
     }}, o));
   }
+  const showEn=showEnglish();
+  const keepEn=choicesAreEnglish(q);
   card.append(
     el("p",{class:"prompt"}, state.type==="radical"?"Pick the right radical or stroke":"Think, then pick the right answer"),
+    el("div",{class:"toggle-row"}, englishToggle()),
     el("div",{class:"quiz-q",id:"quiz-q"},q.q),
-    q.qEn? el("div",{class:"hint-en",id:"quiz-en"},q.qEn): null,
+    (showEn || keepEn) && q.qEn? el("div",{class:"hint-en",id:"quiz-en"},q.qEn): null,
     box,
     resultLine()
   );
@@ -1158,9 +1183,11 @@ function drawStrokes(card,w){
   let phase="watch"; // watch -> trace -> memory
   const label=el("p",{class:"prompt"},"");
   const tools=el("div",{class:"stroke-tools"});
+  const showEn=showEnglish();
   card.append(
     el("p",{class:"prompt"}, w.fromWord && w.fromWord!==ch ? `Write  ${ch}  from  ${w.fromWord}` : `Write  ${ch}`),
-    el("div",{class:"py-line"}, `${w.pinyin}  —  ${w.english}`),
+    el("div",{class:"toggle-row"}, englishToggle()),
+    el("div",{class:"py-line"}, showEn && w.english? `${w.pinyin}  —  ${w.english}` : (w.pinyin||"")),
     el("button",{class:"speak",type:"button",onclick:()=>say(ch)},"🔊"),
     label, box, tools, resultLine()
   );
