@@ -79,15 +79,23 @@ function starsLabel(p, L){
 /* ---------- audio ---------- */
 const player=new Audio();
 player.preload="auto";
-let playTok=0, unlocked=false;
-function silentSrc(){return window.SILENT_MP3 || "data:audio/mpeg;base64,SUQzBAAAAAAAI1RTU0UAAAAPAAADTGF2ZjU4Ljc2LjEwMAAAAAAAAAAAAAAA//tQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWGluZwAAAA8AAAACAAABhgC7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7//////////////////////////////////////////////////////////////////8AAAAATGF2YzU4LjEzAAAAAAAAAAAAAAAAJAAAAAAAAAABhuT+WacAAAAAAAAAAAAAAAAAAAAA//sQZAAP8AAAaQAAAAgAAA0gAAABAAABpAAAACAAADSAAAAETEFNRTMuMTAwVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVf/7EGQAD/AAAGkAAAAIAAANIAAAAQAAAaQAAAAgAAA0gAAABFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVQ==";}
+player.setAttribute("playsinline","");
+player.setAttribute("webkit-playsinline","");
+let playTok=0, unlocked=false, cancelPrev=null;
+function silentSrc(){return window.SILENT_MP3 || "data:audio/mpeg;base64,SUQzBAAAAAAAI1RTU0UAAAAPAAADTGF2ZjU4Ljc2LjEwMAAAAAAAAAAAAAAA//tQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWGluZwAAAA8AAAACAAABhgC7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7//////////////////////////////////////////////////////////////////8AAAAATGF2YzU4LjEzAAAAAAAAAAAAAAAAJAAAAAAAAAABhuT+WacAAAAAAAAAAAAAAAAAAAAA//sQZAAP8AAAaQAAAAgAAA0gAAABAAABpAAAACAAADSAAAAETEFNRTMuMTAwVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVf/7EGQAD/AAAGkAAAAIAAANIAAAAQAAAaQAAAAgAAA0gAAABFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVQ==";}
+/* Unlock the one shared <audio> element during a tap (needed on iPad/iPhone/Safari).
+   The clip is silent, so we never mute or pause: muting/pausing here used to race with
+   a real sound started right after the tap and could cut it off. */
 function unlockAudio(){
   if(unlocked) return;
+  unlocked=true;
+  if(playTok>0) return; // a real sound already started from this same tap
   try{
-    player.muted=true;
+    player.muted=false;
     player.src=silentSrc();
-    player.play().then(()=>{player.pause();player.muted=false;unlocked=true;}).catch(()=>{player.muted=false;unlocked=true;});
-  }catch(e){unlocked=true;}
+    const pr=player.play();
+    if(pr&&pr.catch) pr.catch(()=>{ if(playTok===0) unlocked=false; });
+  }catch(e){}
 }
 function audioUrl(hanzi){
   const map=window.AUDIO_MAP||{};
@@ -103,22 +111,35 @@ function audioUrl(hanzi){
   return `audio/${id}.mp3`;
 }
 function say(hanzi){
-  playTok++;
-  const tok=playTok;
+  const tok=++playTok;
+  if(cancelPrev){ const c=cancelPrev; cancelPrev=null; c(); }
   const url=audioUrl(hanzi);
   if(!url){console.warn("no audio", hanzi); return Promise.resolve("missing");}
   return new Promise(res=>{
-    const finish=how=>{if(tok!==playTok)return; res(how);};
+    let done=false, timer=0;
+    const finish=how=>{ if(done) return; done=true; clearTimeout(timer); res(how); };
+    cancelPrev=()=>finish("superseded");
+    // a newer say() replaced this one: settle quietly
+    const stale=()=>tok!==playTok;
     try{
-      player.onended=()=>finish("ok");
-      player.onerror=()=>finish("err");
+      player.onended=()=>{ if(!stale()) finish("ok"); };
+      player.onerror=()=>{ if(stale()) return; const c=player.error&&player.error.code; console.warn("audio error", hanzi, c); finish("err"); };
       player.muted=false;
+      // Do NOT touch currentTime here: on Safari/WebKit it throws InvalidStateError while
+      // readyState is 0 right after src changes. Setting src already restarts from 0.
       player.src=url;
-      player.currentTime=0;
+      try{ player.load(); }catch(e){}
       const pr=player.play();
-      if(pr&&pr.then) pr.catch(()=>finish("blocked"));
-      setTimeout(()=>finish("timeout"), 20000);
-    }catch(e){finish("exc");}
+      if(pr&&pr.then){
+        pr.then(()=>{ if(stale()) finish("superseded"); }, e=>{
+          if(stale()){ finish("superseded"); return; }
+          console.warn("audio play rejected", hanzi, e&&e.name);
+          if(e&&e.name==="NotAllowedError"){ unlocked=false; showUnlockIfNeeded(); finish("blocked"); }
+          else finish("err");
+        });
+      }
+      timer=setTimeout(()=>finish("timeout"), 20000);
+    }catch(e){ console.warn("audio exception", hanzi, e&&e.name); finish("exc"); }
   });
 }
 let ac;
@@ -270,7 +291,7 @@ const state={kid:null, lesson:null, kind:"key", type:"pinyin", queue:[], i:0, sc
 const app=$("#app");
 
 function showUnlockIfNeeded(){
-  if(unlocked) return;
+  if(unlocked || document.getElementById("unlock")) return;
   const u=el("div",{class:"unlock",id:"unlock"},
     el("div",{class:"panel"},
       el("div",{class:"peach-sm",html:peachSVG()}),
